@@ -57,6 +57,8 @@ const S = {
   listenLang: "es",
   timer: null,
   voice: null,
+  utterEpoch: 0,
+  errStreak: 0,
   trCache: new Map(),  // memoria de la sesión; lo duradero va en IDB "tr"
   chromeKeepAlive: null
 };
@@ -195,8 +197,16 @@ async function speakCurrent() {
   if (v) u.voice = v;
   u.lang = S.listenLang === "es" ? (v ? v.lang : "es-ES") : (v ? v.lang : "en-US");
   u.rate = S.rate;
-  u.onend = () => { if (!S.playing) return; step(1); };
-  u.onerror = () => { if (!S.playing) return; step(1); };
+  const my = ++S.utterEpoch;
+  u.onstart = () => { S.errStreak = 0; };
+  u.onend = () => { if (my !== S.utterEpoch || !S.playing) return; S.errStreak = 0; step(1); };
+  u.onerror = ev => {
+    if (my !== S.utterEpoch || !S.playing) return;
+    if (ev && (ev.error === "interrupted" || ev.error === "canceled")) return;
+    S.errStreak++;
+    if (S.errStreak >= 3) { pause(); $("trStatus").textContent = "La voz del navegador no esta disponible en este dispositivo o fallo la sintesis."; return; }
+    step(1);
+  };
   speechSynthesis.speak(u);
   saveProgress();
   // prefetch de la traducción siguiente para que suene seguido
@@ -206,6 +216,7 @@ async function speakCurrent() {
 }
 
 function step(delta) {
+  S.utterEpoch++;
   const ni = S.sentIdx + delta;
   if (ni < 0) { S.sentIdx = 0; speakCurrent(); return; }
   if (ni >= S.sentences.length) { finishChapter(); return; }
