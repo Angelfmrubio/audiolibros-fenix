@@ -223,6 +223,7 @@ function step(delta) {
   S.sentIdx = ni;
   speechSynthesis.cancel();
   if (S.playing) speakCurrent(); else renderSentence(currentSentenceSrc());
+  updateProgress();
   saveProgress();
 }
 
