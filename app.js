@@ -257,6 +257,7 @@ function loadChapter(ci, si) {
 }
 
 function saveProgress() {
+  if (!S.book) return;
   const m = S.meta.find(b => b.id === S.book.id);
   if (!m) return;
   m.progress = { c: S.chapterIdx, s: S.sentIdx, listenLang: S.listenLang };
