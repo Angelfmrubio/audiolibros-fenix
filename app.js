@@ -1,5 +1,6 @@
-/* VozFénix Audiolibros — convierte texto en audiolibro con la voz del navegador.
-   Sin claves, sin servidores: todo vive en el teléfono (IndexedDB + localStorage). */
+/* VozFénix Audiolibros — convierte texto en audiolibro.
+   Voz principal: neural natural (Gemini TTS vía función serverless; la clave jamás llega al teléfono).
+   Respaldo: la voz del navegador. Libros, progreso y audio generado viven en el teléfono (IndexedDB + localStorage). */
 "use strict";
 
 /* ---------- utilidades ---------- */
@@ -12,8 +13,11 @@ const idb = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open("vozfenix", 1);
-      r.onupgradeneeded = () => { r.result.createObjectStore("books"); r.result.createObjectStore("tr"); };
+      const r = indexedDB.open("vozfenix", 2);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        for (const st of ["books", "tr", "au"]) if (!d.objectStoreNames.contains(st)) d.createObjectStore(st);
+      };
       r.onsuccess = () => { idb.db = r.result; res(); };
       r.onerror = () => rej(r.error);
     });
@@ -60,7 +64,12 @@ const S = {
   utterEpoch: 0,
   errStreak: 0,
   trCache: new Map(),  // memoria de la sesión; lo duradero va en IDB "tr"
-  chromeKeepAlive: null
+  chromeKeepAlive: null,
+  engine: "neural",    // "neural" (Gemini TTS) o "browser" (respaldo)
+  neuralVoice: localStorage.getItem("vozfenix_voz") || "Kore",
+  neuralDown: false,   // true si la cuota gratuita se agotó o el servicio falla: se usa el respaldo
+  audio: null,         // elemento <audio> de la voz neural
+  auCache: new Map()   // audio de la sesión; lo duradero va en IDB "au"
 };
 
 /* ---------- detección de idioma (heurística simple) ---------- */
@@ -136,6 +145,62 @@ function pickVoice(lang) {
 }
 speechSynthesis.onvoiceschanged = () => { if (S.playing) return; S.voice = pickVoice(S.listenLang); };
 
+/* ---------- voz neural (Gemini TTS a través del servidor; respaldo: voz del navegador) ---------- */
+function hashKey(str) {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+  return "a" + h.toString(36);
+}
+
+let audioUrl = null;
+function stopAudio() {
+  if (S.audio) { try { S.audio.pause(); } catch {} S.audio = null; }
+  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
+}
+function stopAllSpeech() { speechSynthesis.cancel(); stopAudio(); }
+
+async function neuralAudio(text) {
+  const key = hashKey(S.neuralVoice + "|" + text);
+  if (S.auCache.has(key)) { window.__ttsDbg && window.__ttsDbg.cacheHits++; return S.auCache.get(key); }
+  try {
+    const hit = await idb.get("au", key);
+    if (hit) { S.auCache.set(key, hit); window.__ttsDbg && window.__ttsDbg.cacheHits++; return hit; }
+  } catch {}
+  const r = await fetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice: S.neuralVoice })
+  });
+  if (r.status === 429) { const e = new Error("quota"); e.quota = true; throw e; }
+  if (!r.ok) throw new Error("tts http " + r.status);
+  const buf = await r.arrayBuffer();
+  if (!buf.byteLength || buf.byteLength < 100) throw new Error("tts vacio");
+  S.auCache.set(key, buf);
+  try { await idb.put("au", key, buf); } catch {}
+  window.__ttsDbg && window.__ttsDbg.apiCalls++;
+  return buf;
+}
+
+function playNeural(buf, my) {
+  stopAudio();
+  audioUrl = URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+  const a = new Audio(audioUrl);
+  S.audio = a;
+  window.__ttsDbg && (window.__ttsDbg.lastBytes = buf.byteLength, window.__ttsDbg.lastEngine = "neural");
+  try { a.preservesPitch = true; } catch {}
+  a.playbackRate = S.rate;
+  a.onended = () => { if (my !== S.utterEpoch || !S.playing) return; S.errStreak = 0; step(1); };
+  a.onerror = () => {
+    if (my !== S.utterEpoch || !S.playing) return;
+    S.errStreak++;
+    if (S.errStreak >= 3) { pause(); $("trStatus").textContent = "Falló la reproducción del audio neural."; return; }
+    step(1);
+  };
+  const pr = a.play();
+  if (pr && pr.catch) pr.catch(() => { /* el usuario tocará ▶ de nuevo */ });
+  saveProgress();
+}
+
 /* ---------- traducción (Chrome Translator si existe; si no, MyMemory gratuito) ---------- */
 async function translateText(text, from, to) {
   const key = from + "|" + to + "|" + text;
@@ -192,12 +257,28 @@ async function speakCurrent() {
     if (!S.playing) return;
   }
   renderSentence(text);
+  const my = ++S.utterEpoch;
+  if (S.engine === "neural" && !S.neuralDown) {
+    try {
+      const buf = await neuralAudio(text);
+      if (my !== S.utterEpoch || !S.playing) return;
+      playNeural(buf, my);
+      prefetchNeural(from);
+      return;
+    } catch (e) {
+      if (my !== S.utterEpoch || !S.playing) return;
+      S.neuralDown = true;
+      $("trStatus").textContent = e && e.quota
+        ? "La voz bonita llegó a su límite gratuito por hoy. Uso la voz del teléfono mientras tanto."
+        : "La voz bonita no está disponible ahora (sin conexión o saturada). Uso la voz del teléfono.";
+    }
+  }
+  window.__ttsDbg && (window.__ttsDbg.lastEngine = "browser");
   const v = S.voice && S.voice.lang.toLowerCase().startsWith(S.listenLang) ? S.voice : (S.voice = pickVoice(S.listenLang));
   const u = new SpeechSynthesisUtterance(text);
   if (v) u.voice = v;
   u.lang = S.listenLang === "es" ? (v ? v.lang : "es-ES") : (v ? v.lang : "en-US");
   u.rate = S.rate;
-  const my = ++S.utterEpoch;
   u.onstart = () => { S.errStreak = 0; };
   u.onend = () => { if (my !== S.utterEpoch || !S.playing) return; S.errStreak = 0; step(1); };
   u.onerror = ev => {
@@ -215,13 +296,27 @@ async function speakCurrent() {
   }
 }
 
+// prefetch neural: traduce (si hace falta) y genera el audio de la frase siguiente
+function prefetchNeural(from) {
+  if (S.engine !== "neural" || S.neuralDown) return;
+  const nx = S.sentences[S.sentIdx + 1];
+  if (!nx) return;
+  (async () => {
+    try {
+      let t2 = nx;
+      if (S.listenLang !== from) t2 = await translateText(nx, from, S.listenLang);
+      await neuralAudio(t2);
+    } catch {}
+  })();
+}
+
 function step(delta) {
   S.utterEpoch++;
   const ni = S.sentIdx + delta;
   if (ni < 0) { S.sentIdx = 0; speakCurrent(); return; }
   if (ni >= S.sentences.length) { finishChapter(); return; }
   S.sentIdx = ni;
-  speechSynthesis.cancel();
+  stopAllSpeech();
   if (S.playing) speakCurrent(); else renderSentence(currentSentenceSrc());
   updateProgress();
   saveProgress();
@@ -252,7 +347,7 @@ function play() {
 
 function pause() {
   S.playing = false;
-  speechSynthesis.cancel();
+  stopAllSpeech();
   if (S.chromeKeepAlive) { clearInterval(S.chromeKeepAlive); S.chromeKeepAlive = null; }
   $("btnPlay").textContent = "▶";
   updateMediaSession();
@@ -432,17 +527,68 @@ function applyTheme(t) {
     const rates = [0.75, 1, 1.25, 1.5, 2];
     S.rate = rates[(rates.indexOf(S.rate) + 1) % rates.length];
     $("btnRate").textContent = String(S.rate).replace(".", ",") + "×";
-    if (S.playing) { speechSynthesis.cancel(); speakCurrent(); }
+    if (S.audio) S.audio.playbackRate = S.rate;
+    if (S.playing) { stopAllSpeech(); speakCurrent(); }
   };
   $("selTimer").onchange = e => armTimer(Number(e.target.value));
-  $("selChapter").onchange = e => { speechSynthesis.cancel(); loadChapter(Number(e.target.value), 0); if (S.playing) speakCurrent(); };
+  $("selChapter").onchange = e => { stopAllSpeech(); loadChapter(Number(e.target.value), 0); if (S.playing) speakCurrent(); };
   $("selListenLang").onchange = e => {
     S.listenLang = e.target.value;
     S.voice = pickVoice(S.listenLang);
-    if (S.playing) { speechSynthesis.cancel(); speakCurrent(); }
+    if (S.playing) { stopAllSpeech(); speakCurrent(); }
     saveProgress();
+  };
+
+  // selector de voz neural + prueba
+  const selV = $("selVoice");
+  if (selV) {
+    selV.value = S.engine === "browser" ? "phone" : S.neuralVoice;
+    selV.onchange = () => {
+      if (selV.value === "phone") {
+        S.engine = "browser";
+      } else {
+        S.engine = "neural";
+        S.neuralDown = false;
+        S.neuralVoice = selV.value;
+      }
+      localStorage.setItem("vozfenix_voz", selV.value);
+      if (S.playing) { stopAllSpeech(); speakCurrent(); }
+    };
+  }
+  const btnVT = $("btnVoiceTest");
+  if (btnVT) btnVT.onclick = async () => {
+    const sample = S.listenLang === "es"
+      ? "Hola, esta es la voz que leerá tus libros en voz alta."
+      : "Hi, this is the voice that will read your books aloud.";
+    btnVT.disabled = true;
+    $("trStatus").textContent = "Generando muestra de voz…";
+    try {
+      if (S.engine === "neural") {
+        const buf = await neuralAudio(sample);
+        stopAudio();
+        audioUrl = URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+        const a = new Audio(audioUrl);
+        S.audio = a;
+        a.onended = stopAudio;
+        const pr = a.play(); if (pr && pr.catch) pr.catch(() => {});
+        $("trStatus").textContent = "";
+      } else {
+        const u = new SpeechSynthesisUtterance(sample);
+        const v = pickVoice(S.listenLang);
+        if (v) u.voice = v;
+        u.lang = S.listenLang === "es" ? "es-ES" : "en-US";
+        speechSynthesis.speak(u);
+        $("trStatus").textContent = "";
+      }
+    } catch (e) {
+      $("trStatus").textContent = e && e.quota
+        ? "La voz bonita llegó a su límite gratuito por hoy. Prueba más tarde o usa la voz del teléfono."
+        : "No se pudo generar la muestra ahora. Prueba de nuevo en un momento.";
+    }
+    btnVT.disabled = false;
   };
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   document.addEventListener("visibilitychange", () => { if (!document.hidden) renderSentence(currentSentenceSrc()); });
+  window.__ttsDbg = { apiCalls: 0, cacheHits: 0, lastBytes: 0, lastEngine: null };
 })();
