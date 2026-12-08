@@ -1,4 +1,4 @@
-const C="vozfenix-v1",F=["./","index.html","style.css","app.js","manifest.json","icon.svg","icon-192.png","icon-512.png","logo-angelstudi07.png"];
+const C="vozfenix-v2",F=["./","index.html","style.css","app.js","manifest.json","icon.svg","icon-192.png","icon-512.png","logo-angelstudi07.png"];
 self.addEventListener("install",e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(F)))});
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 self.addEventListener("fetch",e=>{
