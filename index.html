@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>VozFénix Audiolibros</title>
+<meta name="description" content="Convierte tus libros en audiolibros: pega o carga el texto y escúchalo en español o en inglés.">
+<meta name="theme-color" content="#060b1f">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <img src="logo-angelstudi07.png" alt="AngelStudi07" class="logo">
+  <div class="brand">
+    <h1>VozFénix</h1>
+    <p>Audiolibros</p>
+  </div>
+  <button id="btnTheme" class="chip" type="button" aria-label="Cambiar tema">🌙 Oscuro</button>
+</header>
+
+<main>
+  <!-- BIBLIOTECA -->
+  <section id="viewLibrary" class="view">
+    <button id="btnAdd" class="bigbtn primary" type="button">＋ Añadir libro</button>
+    <div id="libraryList" class="library"></div>
+    <p id="libraryEmpty" class="empty">Todavía no hay libros. Toca «Añadir libro» para cargar tu primero.</p>
+  </section>
+
+  <!-- AÑADIR -->
+  <section id="viewAdd" class="view hidden">
+    <h2 class="sect">Añadir libro</h2>
+    <label class="bigbtn primary filebtn">📄 Cargar archivo (TXT, DOCX, PDF)
+      <input id="fileInput" type="file" accept=".txt,.docx,.pdf,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
+    </label>
+    <div class="or">— o pega el texto —</div>
+    <textarea id="pasteText" rows="7" placeholder="Pega aquí el libro completo..."></textarea>
+    <input id="pasteTitle" type="text" placeholder="Título del libro">
+    <button id="btnPasteAdd" class="bigbtn primary" type="button">Guardar libro</button>
+    <button id="btnAddCancel" class="bigbtn ghost" type="button">Cancelar</button>
+    <p id="addStatus" class="status"></p>
+  </section>
+
+  <!-- LECTOR -->
+  <section id="viewPlayer" class="view hidden">
+    <button id="btnBack" class="chip" type="button">‹ Biblioteca</button>
+    <h2 id="bookTitle" class="booktitle"></h2>
+
+    <label class="lbl" for="selChapter">Capítulo</label>
+    <select id="selChapter" class="bigselect"></select>
+
+    <div class="row">
+      <label class="lbl" for="selListenLang">Escuchar en</label>
+      <select id="selListenLang" class="bigselect">
+        <option value="es">Español</option>
+        <option value="en">English</option>
+      </select>
+    </div>
+
+    <div id="sentenceBox" class="sentence">Pulsa ▶ para empezar.</div>
+    <div id="trStatus" class="status"></div>
+
+    <div class="controls">
+      <button id="btnPrev" class="bigbtn ghost" type="button" aria-label="Frase anterior">⏮</button>
+      <button id="btnPlay" class="bigbtn play" type="button" aria-label="Reproducir o pausar">▶</button>
+      <button id="btnNext" class="bigbtn ghost" type="button" aria-label="Frase siguiente">⏭</button>
+    </div>
+
+    <div class="row2">
+      <div>
+        <span class="lbl">Velocidad</span>
+        <button id="btnRate" class="chip big" type="button">1×</button>
+      </div>
+      <div>
+        <span class="lbl">Temporizador</span>
+        <select id="selTimer" class="bigselect">
+          <option value="0">Apagado</option>
+          <option value="5">5 min</option>
+          <option value="10">10 min</option>
+          <option value="15">15 min</option>
+          <option value="30">30 min</option>
+          <option value="60">60 min</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="progress"><div id="progressBar" class="progress-fill"></div></div>
+    <p id="progressText" class="progress-text"></p>
+  </section>
+</main>
+
+<footer class="foot">AngelStudi07 · hecho para José Ángel</footer>
+<script src="app.js" defer></script>
+</body>
+</html>
